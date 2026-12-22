@@ -28,6 +28,12 @@ check("見出しと「なぜ動いたか」は22字以内（一目で読める�
 check("値動きは±1〜20%で、0が無い", EVENTS.every((e) => Number.isInteger(e.p) && e.p !== 0 && Math.abs(e.p) <= 20));
 const twist = EVENTS.filter((e) => e.x).length;
 check("見出しの印象と逆に動くひねった問題（x:1）が2割くらい（18〜30%）", twist / EVENTS.length >= .18 && twist / EVENTS.length <= .3, `${twist}/${EVENTS.length}`);
+// 手がかりの言葉だけで当たらない：「ただし・でも・だが・予想どおり…」のある見出しのうち、ひねった問題（逆に動く）が占める割合。昔は93%（26本中24本）で、この言葉を見るだけで逆と決められた（2026-12-22 の見直し）。足したニュースで半分ほどにした
+const CUE = /ただし|でも|たが|だが|ても|予想どおり|予告どおり|予定どおり|前から|届かず|ものの|それでも|のに|ほど悪くない|思ったより|しかし|も、|も決まる|ながら/;
+{ const cue = EVENTS.filter((e) => CUE.test(e.n)), tw = cue.filter((e) => e.x).length, plain = EVENTS.filter((e) => e.x && !CUE.test(e.n)).length;
+  check("手がかりの言葉（ただし・でも・だが・予想どおり…）のある見出しの6割以下がひねった問題・手がかりの無いひねった問題が10本以上", cue.length >= 40 && tw / cue.length <= .6 && plain >= 10, `${tw}/${cue.length}・手がかり無しのひねり ${plain}`); }
+// s（出し始める日）が付いたニュースは、その日より前の日の今日の5本・上級・あとからに出さない
+check("s の付いたニュースは 2026-12-24 以降の日付だけ", EVENTS.every((e) => !e.s || /^2026-12-24$/.test(e.s)) && EVENTS.filter((e) => e.s).length >= 20, String(EVENTS.filter((e) => e.s).length));
 check("見出しが重ならない", new Set(EVENTS.map((e) => e.n)).size === EVENTS.length);
 check("会社の番号と用語がデータにある", EVENTS.every((e) => COMPANIES[e.c] && TERMS[e.t]), EVENTS.filter((e) => !TERMS[e.t]).map((e) => e.t).join(","));
 { const per = COMPANIES.map((c, i) => EVENTS.filter((e) => e.c === i).length);
@@ -120,7 +126,14 @@ async function lateChecks() {
   { const r = await p.evaluate(() => { const { lateDays, build, seedOf } = window.__kabu; let ok = 0;
       for (let n = 0; n < 400; n++) { const d = new Date(Date.parse("2026-11-03") + n * 864e5).toISOString().slice(0, 10); if (JSON.stringify(build(seedOf(d))) === JSON.stringify(build(seedOf(d)))) ok++; } return ok; });
     check("あとからの5本は日付の種で決まり、400日分とも毎回同じ5本になる", r === 400, String(r)); }
-  const listOf = (d) => p.evaluate((d) => { const { build, seedOf } = window.__kabu; return build(seedOf(d)).map((e) => ({ n: e.n, p: e.p, x: e.x ? 1 : 0 })); }, d);
+  { const r = await p.evaluate(() => { const { build, seedOf, EVENTS } = window.__kabu; let h = 2166136261, bad = 0;
+      const mix = (str) => { for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } };
+      for (let n = 0; n < 51; n++) { const d = new Date(Date.parse("2026-11-03") + n * 864e5).toISOString().slice(0, 10);
+        for (const hard of [false, true]) { const l = build(seedOf(hard ? d + "h" : d), hard, null, d); mix(d + l.map((e) => e.n).join("|")); if (l.some((e) => e.s)) bad++; } }
+      let after = 0; for (let n = 0; n < 300; n++) { const d = new Date(Date.parse("2026-12-24") + n * 864e5).toISOString().slice(0, 10); if (build(seedOf(d), false, null, d).some((e) => e.s)) after++; }
+      return { h: h >>> 0, bad, after }; });
+    check("足したニュースで過去の日が変わらない：2026-11-03〜12-23 の今日の5本・上級は作ったときのまま（ハッシュ 67236622）・s 付きは出ない・12-24 以降は s 付きも出る", r.h === 67236622 && r.bad === 0 && r.after > 30, JSON.stringify(r)); }
+  const listOf = (d) => p.evaluate((d) => { const { build, seedOf } = window.__kabu; return build(seedOf(d), false, null, d).map((e) => ({ n: e.n, p: e.p, x: e.x ? 1 : 0 })); }, d);
   const LA = await listOf(A), LB = await listOf(B);
   const toMonth = async (d) => { for (let i = 0; i < 24 && (await p.getAttribute(".cal", "data-ym")) !== d.slice(0, 7); i++) await p.click("#calprev"); };
   const answer = async (e) => p.click(e.p > 0 ? "#buy" : "#sell");
@@ -255,7 +268,7 @@ try {
   await page.waitForTimeout(200);
   check("ニュースは読み上げソフトの知らせの場所（#sr）に会社と見出しが文字で出る（打ち出しの途中を1字ずつ読ませない）", /^ニュース 1\/5。.+。.+/.test(await page.textContent("#sr")) && (await page.locator(".news[aria-live]").count()) === 0, await page.textContent("#sr"));
   const list = await page.evaluate(() => { const s = (str) => { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
-    const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); return window.__kabu.build(s(d)).map((e) => e.p); });
+    const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); return window.__kabu.build(s(d), false, null, d).map((e) => e.p); });
   const plan = [["buy", false], ["sell", false], ["pass", false], ["buy", true], ["sell", true]];
   let money = 1000000; const marks = [];
   for (let i = 0; i < 5; i++) {
@@ -295,7 +308,7 @@ try {
   { const rival = (await page.textContent(".rival")).replace(/\s+/g, "");
     const exp = await page.evaluate(() => { const s = (str) => { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
       const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); let m = 1000000;
-      for (const e of window.__kabu.build(s(d))) { const side = Math.sign(e.p) * (e.x ? -1 : 1); m += Math.round(m * .5 * side * e.p / 100); } return Math.round((m / 1e6 - 1) * 100); });
+      for (const e of window.__kabu.build(s(d), false, null, d)) { const side = Math.sign(e.p) * (e.x ? -1 : 1); m += Math.round(m * .5 * side * e.p / 100); } return Math.round((m / 1e6 - 1) * 100); });
     check("ライバル「見出しどおり」の成績と勝ち負けが出る（見出しの印象どおりに半分ずつ張った計算と同じ）", rival.includes(`${exp >= 0 ? "+" : ""}${exp}%`) && /(あなたの勝ち|見出しどおりの勝ち|引き分け)/.test(rival), rival + " / " + exp); }
   check("終わりの画面に5本のふり返り（会社・値動き）が出る", (await page.locator(".recap div").count()) === 5);
   check("ふり返りの的中・はずれは絵文字のほかに読み上げ用の言葉もある", (await page.locator(".recap .sr").allTextContents()).map((t) => t.trim()).join() === marks.map((m) => ({ "🎯": "的中", "💥": "はずれ", "😶": "見送り" })[m]).join());
@@ -361,7 +374,7 @@ try {
   check("上級の共有の文は「上級 第N回」", /^株ニュース5本勝負 上級 第\d+回（\d+\/\d+）\n/.test(hardShare), hardShare);
   check("上級の終わりの画面にも「続けて遊ぶ：連続的中チャレンジ」の大きなボタンが出る", /続けて遊ぶ：連続的中チャレンジ/.test(await page.textContent("#surv")) && (await page.locator("#surv").evaluate((b) => b.getBoundingClientRect().height)) >= 44);
   const hardList = await page.evaluate(() => { const s = (str) => { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
-    const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); return window.__kabu.build(s(d + "h"), true).map((e) => e.n); });
+    const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); return window.__kabu.build(s(d + "h"), true, null, d).map((e) => e.n); });
   const recapHeads = await page.locator(".recap small").allTextContents();
   check("上級の5本は日付で決まる（だれでも同じ）", recapHeads.join() === hardList.join(), recapHeads.join(" / "));
   const rec2 = await page.evaluate(() => JSON.parse(localStorage.getItem("kabu-news-v1")));
