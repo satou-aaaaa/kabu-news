@@ -1482,10 +1482,11 @@ function md(day){return day.slice(5).replace("-","/").replace(/^0/,"").replace("
 function untilNext(){const ms=864e5-(Date.now()+9*3600e3)%864e5,h=Math.floor(ms/36e5),m=Math.floor(ms%36e5/6e4);return h?`${h}時間${m}分`:`${m}分`}
 function tick(){clearInterval(tick.h);const el=$("nextin");if(!el)return;el.textContent=untilNext();tick.h=setInterval(()=>{const e=$("nextin");if(e)e.textContent=untilNext();else clearInterval(tick.h)},3e4)}
 // 1回分の5本。会社は重ねない。上げと下げは最低1本ずつ入れる（全部同じ向きだと読みが要らなくなる）
-function build(seed,hard,seen){
+// day を渡すと、その日までに出し始めたニュース（s が day 以前）だけから選ぶ。足したニュースで過去の日の今日の5本・上級を変えない（今日の5本・上級・あとからは day を渡す）
+function build(seed,hard,seen,day){
   const r=rng(seed);
   for(let tries=0;;tries++){
-    const pool=EVENTS.map((e,i)=>i);
+    const pool=EVENTS.map((e,i)=>i).filter(i=>!day||!EVENTS[i].s||EVENTS[i].s<=day);
     for(let i=pool.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]]}
     // 練習は、まだ読んでいないニュースを先に出す（同じ問題ばかりにならない）
     if(seen)pool.sort((a,b)=>(seen[EVENTS[a].n]?1:0)-(seen[EVENTS[b].n]?1:0));
@@ -1751,16 +1752,16 @@ function start(mode,co){
     if(REC.days[d]||REC.late[d]){toast("この日はもう遊び終えています");home();return}
     if(!lateDays().includes(d)){toast("あとから遊べるのは7日前までです");home();return}
     const c=REC.acur[d]||(REC.cur&&REC.cur.day===d&&!REC.cur.hard?REC.cur:null);
-    G=c?{...c,daily:false,hard:false,late:true,list:c.list||build(c.seed)}:{daily:false,hard:false,late:true,day:d,seed:seedOf(d),list:build(seedOf(d)),t:0,money:START,marks:[],allIn:false,words:[],bets:0,hits:0,log:[]};
+    G=c?{...c,daily:false,hard:false,late:true,list:c.list||build(c.seed,false,null,c.day)}:{daily:false,hard:false,late:true,day:d,seed:seedOf(d),list:build(seedOf(d),false,null,d),t:0,money:START,marks:[],allIn:false,words:[],bets:0,hits:0,log:[]};
     beep("tap");G.t<TURNS?turn():end();return}
   const review=mode==="review",surv=mode==="surv",chal=mode==="chal"&&CHAL,daily=mode===true||mode==="hard",hard=mode==="hard",g={hard};
   sync();const day=jstDay(),cur=REC[ck(g)]&&REC[ck(g)].day===day?REC[ck(g)]:null;
   if(daily&&REC[dk(g)][day]){home();return}
   // 続きは保存した5本をそのまま使う（途中で data.js が変わっても問題が入れ替わらない）
-  if(daily&&cur){G={...cur,daily:true,hard,list:cur.list||build(cur.seed,hard)};beep("tap");G.t<TURNS?turn():end();return}
+  if(daily&&cur){G={...cur,daily:true,hard,list:cur.list||build(cur.seed,hard,null,cur.day)};beep("tap");G.t<TURNS?turn():end();return}
   const seed=hard?seedOf(day+"h"):daily?seedOf(day):Math.floor(Math.random()*2**31);
   // 日付は始めた日で固定（0時をまたいでも、始めた日の記録になる）
-  const list=mode==="co"?coList(co,seed):chal?chalList(CHAL):review?reviewList(seed):surv?survList(seed):build(seed,hard,daily?null:pracSeen());if(!list.length){home();return}
+  const list=mode==="co"?coList(co,seed):chal?chalList(CHAL):review?reviewList(seed):surv?survList(seed):build(seed,hard,daily?null:pracSeen(),daily?day:undefined);if(!list.length){home();return}
   G={daily,hard,review,surv,chal:chal?{p:CHAL.p}:null,day,seed,list,t:0,money:START,marks:[],allIn:hard,words:[],bets:0,hits:0,log:[]};beep("tap");turn();
 }
 // 練習：まだ読んでいないニュースを先に。全部読んだあとは、前の練習の5本を後ろに回す（続けて同じニュースにしない）
